@@ -85,6 +85,20 @@ the Python command-line reference.
 On the first run, CondaPkg resolves and downloads the managed environment, which may take
 some time. Subsequent runs reuse the cached installation and are faster.
 
+## Concurrent calls
+
+Each command gets its own environment and working directory. Pass `dir` to set
+the child's working directory without changing Julia's. Relative paths in the
+command are interpreted from that directory.
+
+For a batch, call `env = ThorAxe.command_env()` once before starting workers.
+Pass `env` to each call and give each worker a separate output directory.
+This keeps first-time Conda setup outside the parallel section. Prepare a new
+snapshot if you change projects or environment variables.
+
+Custom runners receive the environment on the command. Avoid printing the
+command or its environment, which can include credentials.
+
 ## Citation
 
 If you use `ThorAxe.jl` in scientific work, please cite the ThorAxe paper:
