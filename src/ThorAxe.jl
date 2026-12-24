@@ -52,12 +52,7 @@ function command_env()
 end
 
 function _run_cli_command(parts::Vector{String};
-        runner = run, withenv = nothing, env = nothing, dir = "", kwargs...)
-    if withenv !== nothing
-        env === nothing || throw(ArgumentError("Pass either env or withenv, not both."))
-        return withenv(() -> runner(pipeline(Cmd(Cmd(parts); dir); kwargs...)))
-    end
-    env === nothing && (env = command_env())
+        runner = run, env::AbstractDict = command_env(), dir = "", kwargs...)
     cmd = Cmd(Cmd(parts); env, dir)
     # Julia displays the command environment in process results and failures.
     # Clear only the command's copy. A runner may also return the command for later use.

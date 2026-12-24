@@ -9,7 +9,7 @@
     @test parent_unchanged()
     check_env(cmd) = parent_unchanged() && cmd.env !== nothing
     @test transcript_query("dummy"; runner = check_env)
-    @test_throws ArgumentError ThorAxe.transcript_query("dummy"; env, withenv = identity)
+    @test_throws TypeError transcript_query("dummy"; env = nothing, runner = identity)
 
     mktempdir() do dir
         # Both runners must enter before either can finish, even on one thread.

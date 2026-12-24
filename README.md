@@ -91,10 +91,11 @@ Each command gets its own environment and working directory. Pass `dir` to set
 the child's working directory without changing Julia's. Relative paths in the
 command are interpreted from that directory.
 
-For a batch, call `env = ThorAxe.command_env()` once before starting workers.
-Pass `env` to each call and give each worker a separate output directory.
-This keeps first-time Conda setup outside the parallel section. Prepare a new
-snapshot if you change projects or environment variables.
+Each call prepares its environment by default. For a batch, call
+`env = ThorAxe.command_env()` once before starting workers. Pass the same
+dictionary to each call with `thoraxe(input, output; env)` and give each worker
+a separate output directory. Treat the dictionary as read-only. Call
+`ThorAxe.command_env()` again if you change projects or environment variables.
 
 Custom runners receive the environment on the command. Avoid printing the
 command or its environment, which can include credentials.
