@@ -59,21 +59,22 @@ function _run_cli_command(parts::Vector{String};
     end
     env === nothing && (env = command_env())
     cmd = Cmd(Cmd(parts); env, dir)
-    job = pipeline(cmd; kwargs...)
-    runner === run || return runner(job)
-
-    # Julia prints the command environment in Process and ProcessFailedException.
-    # Cmd owns its copy. Discard it after run, including on a nonzero exit.
-    code = try
-        return run(job)
+    # Julia displays the command environment in process results and failures.
+    # Clear only the command's copy. A runner may also return the command for later use.
+    failure = try
+        result = runner(pipeline(cmd; kwargs...))
+        result isa Union{Base.Process, Base.ProcessChain} && empty!(cmd.env)
+        return result
     catch err
+        err isa Base.ProcessFailedException && empty!(cmd.env)
         err isa Base.IOError || rethrow()
-        err.code
-    finally
-        empty!(cmd.env)
+        # Spawn errors already contain the rendered command. Keep unrelated I/O errors.
+        msg = replace(err.msg, repr(cmd) => first(parts))
+        msg == err.msg && rethrow()
+        Base.IOError(msg, err.code)
     end
-    # Spawn errors already contain the rendered command. Report only the program.
-    throw(Base.IOError("Could not start $(first(parts)) (libuv error $code)", code))
+    # Throw outside the catch so the original message is absent from the exception stack.
+    throw(failure)
 end
 
 # aligner management
@@ -173,9 +174,6 @@ end
 
 function aligner_executable()
     lock(_SETUP_LOCK) do
-        if !isassigned(ALIGNER_PATH)
-            ALIGNER_PATH[] = @get_scratch!("aligner")
-        end
         return _space_safe_aligner_path(get_aligner(ALIGNER_PATH[]))
     end
 end

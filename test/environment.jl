@@ -1,9 +1,9 @@
 @testitem "Child environments and working directories" begin
     using ThorAxe
 
-    env = ThorAxe.command_env()
     before = copy(ENV)
     here = pwd()
+    env = ThorAxe.command_env()
     # Do not print the environment if a check fails.
     parent_unchanged() = ENV == before && pwd() == here
     @test parent_unchanged()
@@ -32,25 +32,32 @@ end
 
     marker = "private-test-value"
     env = Dict("TEST_MARKER" => marker)
+    pending = transcript_query("dummy"; env, runner = identity)
+    @test pending.env == ["TEST_MARKER=$marker"]
     mktempdir() do dir
         # Avoid external tools and exercise the same redirection as the CLI.
-        function invoke(parts)
+        function invoke(parts; kwargs...)
             try
-                return ThorAxe._run_cli_command(parts; env, dir, stdout = devnull)
+                return ThorAxe._run_cli_command(
+                    parts; env, dir, stdout = devnull, kwargs...)
             catch err
+                @test all(e -> !occursin(marker, sprint(showerror, e.exception)),
+                    current_exceptions())
                 return err
             end
         end
         cmd = Base.julia_cmd()
-        ok = invoke(`$cmd --startup-file=no -e 'exit(0)'`.exec)
-        failure = invoke(`$cmd --startup-file=no -e 'exit(7)'`.exec)
-        missing_exe = invoke(["./nonexistent"])
-        @test ok isa Base.Process
-        @test failure isa Base.ProcessFailedException
-        @test missing_exe isa Base.IOError
-        @test !occursin(marker, repr(ok))
-        @test !occursin(marker, sprint(showerror, failure))
-        @test !occursin(marker, sprint(showerror, missing_exe))
+        for runner in (run, c -> run(c))
+            ok = invoke(`$cmd --startup-file=no -e 'exit(0)'`.exec; runner)
+            @test ok isa Base.Process
+            @test !occursin(marker, repr(ok))
+            failure = invoke(`$cmd --startup-file=no -e 'exit(7)'`.exec; runner)
+            @test failure isa Base.ProcessFailedException
+            @test invoke(["./nonexistent"]; runner) isa Base.IOError
+        end
+        path = joinpath(dir, "missing", "out.log")
+        err = invoke(["./nonexistent"]; stdout = path)
+        @test occursin(path, sprint(showerror, err))
         @test env["TEST_MARKER"] == marker
     end
 end
