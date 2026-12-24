@@ -33,27 +33,43 @@ function _push_option!(cmd_parts::Vector{String}, flags)
     return cmd_parts
 end
 
-function _run_cli_command(cmd_parts::Vector{String}; kwargs...)
-    command = Cmd(cmd_parts)
-    pipeline_kwargs = Pair{Symbol, Any}[]
-    runner = run
-    withenv_fn = CondaPkg.withenv
-    for (name, value) in kwargs
-        if name === :runner
-            runner = value
-        elseif name === :withenv
-            withenv_fn = value
-        else
-            push!(pipeline_kwargs, name => value)
-        end
+const _SETUP_LOCK = ReentrantLock()
+
+"""
+    ThorAxe.command_env()
+
+Prepare the Conda environment and return a copy of the environment variables
+for child processes. Call this once before starting a parallel batch and pass
+the same dictionary as `env` to each call. Treat it as read-only. Prepare a
+new copy after changing projects or environment variables.
+
+The dictionary can contain credentials. Do not log it or commands built from it.
+"""
+function command_env()
+    lock(_SETUP_LOCK) do
+        return CondaPkg.activate!(copy(ENV))
     end
-    withenv_fn() do
-        if isempty(pipeline_kwargs)
-            runner(command)
-        else
-            runner(pipeline(command; pipeline_kwargs...))
-        end
+end
+
+function _run_cli_command(parts::Vector{String};
+        runner = run, env::AbstractDict = command_env(), dir = "", kwargs...)
+    cmd = Cmd(Cmd(parts); env, dir)
+    # Julia displays the command environment in process results and failures.
+    # Clear only the command's copy. A runner may also return the command for later use.
+    failure = try
+        result = runner(pipeline(cmd; kwargs...))
+        result isa Union{Base.Process, Base.ProcessChain} && empty!(cmd.env)
+        return result
+    catch err
+        err isa Base.ProcessFailedException && empty!(cmd.env)
+        err isa Base.IOError || rethrow()
+        # Spawn errors already contain the rendered command. Keep unrelated I/O errors.
+        msg = replace(err.msg, repr(cmd) => first(parts))
+        msg == err.msg && rethrow()
+        Base.IOError(msg, err.code)
     end
+    # Throw outside the catch so the original message is absent from the exception stack.
+    throw(failure)
 end
 
 # aligner management
@@ -152,10 +168,9 @@ function _space_safe_aligner_path(aligner)
 end
 
 function aligner_executable()
-    if !isassigned(ALIGNER_PATH)
-        ALIGNER_PATH[] = @get_scratch!("aligner")
+    lock(_SETUP_LOCK) do
+        return _space_safe_aligner_path(get_aligner(ALIGNER_PATH[]))
     end
-    return _space_safe_aligner_path(get_aligner(ALIGNER_PATH[]))
 end
 
 # thoraxe
@@ -233,8 +248,9 @@ parentheses):
     to sort the row. If nothing is indicated, 
     the following list is used: $(repr(DEFAULT_CANONICAL_CRITERIA))
 
-Any additional keyword arguments are forwarded to `Base.pipeline`, allowing you to pass 
-`stdout`, `stderr`, or other redirection options when invoking the CLI.
+Use `dir` to set the child process's working directory. To reuse an environment,
+pass `env` from [`ThorAxe.command_env`](@ref). Other keywords such as `stdout` and
+`stderr` are forwarded to `Base.pipeline`.
 """
 function thoraxe(inputdir::AbstractString = ".",
         outputdir::Union{Nothing, AbstractString} = "";
@@ -313,8 +329,9 @@ The following keyword arguments are available:
     ($(repr(TRANSCRIPT_QUERY_DEFAULTS.specieslist))).
   * `verbose`: print detailed progress ($(repr(TRANSCRIPT_QUERY_DEFAULTS.verbose))).
 
-Any additional keyword arguments are forwarded to `Base.pipeline`, allowing you to pass
-`stdout`, `stderr`, or other redirection options when invoking the CLI.
+Use `dir` to set the child process's working directory. To reuse an environment,
+pass `env` from [`ThorAxe.command_env`](@ref). Other keywords such as `stdout` and
+`stderr` are forwarded to `Base.pipeline`.
 """
 function transcript_query(genename::AbstractString;
         species::AbstractString = TRANSCRIPT_QUERY_DEFAULTS.species,
@@ -354,8 +371,9 @@ The following keyword argument is available:
 
   * `verbose`: print detailed progress ($(repr(ADD_TRANSCRIPTS_DEFAULTS.verbose))).
 
-Any additional keyword arguments are forwarded to `Base.pipeline`, allowing you to pass
-`stdout`, `stderr`, or other redirection options when invoking the CLI.
+Use `dir` to set the child process's working directory. To reuse an environment,
+pass `env` from [`ThorAxe.command_env`](@ref). Other keywords such as `stdout` and
+`stderr` are forwarded to `Base.pipeline`.
 """
 function add_transcripts(input::AbstractString, ensembl::AbstractString;
         verbose::Bool = ADD_TRANSCRIPTS_DEFAULTS.verbose,

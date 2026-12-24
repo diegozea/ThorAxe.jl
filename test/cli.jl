@@ -1,43 +1,12 @@
-@testmodule CliTestHelpers begin
+@testsnippet CaptureCommand begin
     using ThorAxe
 
-    function build_cmd_parts(inputdir, outputdir; kwargs...)
-        # Mirror the keyword handling in `thoraxe` without spawning the external tool.
-        defaults = ThorAxe.THORAXE_DEFAULTS
-        aligner = get(kwargs, :aligner, defaults.aligner)
-        aligner === nothing && (aligner = ThorAxe.aligner_executable())
-        flags = (
-            "--inputdir" => inputdir,
-            "--outputdir" => outputdir,
-            "--aligner" => aligner,
-            "--maxtsl" => get(kwargs, :maxtsl, defaults.maxtsl),
-            "--minlen" => get(kwargs, :minlen, defaults.minlen),
-            "--mingenes" => get(kwargs, :mingenes, defaults.mingenes),
-            "--mintranscripts" => get(kwargs, :mintranscripts, defaults.mintranscripts),
-            "--coverage" => get(kwargs, :coverage, defaults.coverage),
-            "--identity" => get(kwargs, :identity, defaults.identity),
-            "--gapopen" => get(kwargs, :gapopen, defaults.gapopen),
-            "--gapextend" => get(kwargs, :gapextend, defaults.gapextend),
-            "--rescue_unaligned_subexons" => get(
-                kwargs, :rescue_unaligned_subexons, defaults.rescue_unaligned_subexons),
-            "--padding" => get(kwargs, :padding, defaults.padding),
-            "--phylosofs" => get(kwargs, :phylosofs, defaults.phylosofs),
-            "--no_movements" => get(kwargs, :no_movements, defaults.no_movements),
-            "--no_disintegration" => get(kwargs, :no_disintegration, defaults.no_disintegration),
-            "--plot_chimerics" => get(kwargs, :plot_chimerics, defaults.plot_chimerics),
-            "--specieslist" => get(kwargs, :specieslist, defaults.specieslist),
-            "--canonical_criteria" => get(kwargs, :canonical_criteria, defaults.canonical_criteria)
-        )
-        parts = String["thoraxe"]
-        # Reuse the production helper so the test fails if we change the CLI logic.
-        ThorAxe._push_option!(parts, flags)
-    end
+    # Inspect the command without activating Conda or starting a process.
+    capture = (; env = Dict{String, String}(), runner = identity)
 end
 
-@testitem "default CLI command" setup = [CliTestHelpers] begin
-    using ThorAxe
-
-    parts = CliTestHelpers.build_cmd_parts(".", "")
+@testitem "default CLI command" setup = [CaptureCommand] begin
+    parts = thoraxe(; capture...).exec
     # Expect the same ordering exposed by `thoraxe --help`.
     expected = [
         "thoraxe",
@@ -72,13 +41,12 @@ end
     @test !occursin(r"\s", safe_aligner)
 end
 
-@testitem "CLI keyword overrides" setup = [CliTestHelpers] begin
-    parts = CliTestHelpers.build_cmd_parts("/data/in", "/data/out";
+@testitem "CLI keyword overrides" setup = [CaptureCommand] begin
+    parts = thoraxe("/data/in", "/data/out"; capture...,
         maxtsl = 5,
         coverage = 75.5,
         no_movements = true,
-        specieslist = ["human", "mouse"]
-    )
+        specieslist = ["human", "mouse"]).exec
     # Spot-check a mix of numerical, boolean, and vector arguments.
     @test parts[findfirst(==("--inputdir"), parts) + 1] == "/data/in"
     @test parts[findfirst(==("--outputdir"), parts) + 1] == "/data/out"
@@ -90,11 +58,8 @@ end
     @test parts[idx + 1] == "human,mouse"
 end
 
-@testitem "CLI boolean flags" setup = [CliTestHelpers] begin
-    parts = CliTestHelpers.build_cmd_parts(".", "";
-        no_movements = false,
-        phylosofs = false
-    )
+@testitem "CLI boolean flags" setup = [CaptureCommand] begin
+    parts = thoraxe(; no_movements = false, phylosofs = false, capture...).exec
     # Boolean flags should drop entirely when false.
     @test !("--no_movements" in parts)
     @test !("--phylosofs" in parts)
@@ -118,22 +83,12 @@ end
     @test occursin("tsl.csv", output)
 end
 
-@testitem "CLI injected runner uses direct command branch" begin
-    using ThorAxe
+@testitem "CLI runner receives the command" setup = [CaptureCommand] begin
+    cmd = thoraxe("/data/in", nothing; aligner = "/tools/ProGraphMSA", capture...)
 
-    captured_command = Ref{Any}()
-    withenv_calls = Ref(0)
-    fake_runner(command) = (captured_command[] = command; nothing)
-    fake_withenv(f::Function) = (withenv_calls[] += 1; f())
-
-    ThorAxe.thoraxe("/data/in", nothing;
-        aligner = "/tools/ProGraphMSA",
-        runner = fake_runner,
-        withenv = fake_withenv)
-
-    @test withenv_calls[] == 1
-    @test captured_command[] isa Cmd
-    @test captured_command[].exec == [
+    @test cmd isa Cmd
+    @test isempty(cmd.env)
+    @test cmd.exec == [
         "thoraxe",
         "--inputdir", "/data/in",
         "--aligner", "/tools/ProGraphMSA",
@@ -150,23 +105,16 @@ end
     ]
 end
 
-@testitem "CLI injected runner receives pipeline when redirection is requested" begin
-    using ThorAxe
-
-    captured_command = Ref{Any}()
+@testitem "thoraxe forwards pipeline redirection" setup = [CaptureCommand] begin
     buffer = IOBuffer()
-    fake_runner(command) = (captured_command[] = command; nothing)
-    fake_withenv(f::Function) = f()
-
-    ThorAxe.thoraxe("/data/in", "/data/out";
+    job = thoraxe("/data/in", "/data/out";
         aligner = "/tools/ProGraphMSA",
         stdout = buffer,
-        runner = fake_runner,
-        withenv = fake_withenv)
+        capture...)
 
-    @test captured_command[] isa Base.CmdRedirect
-    @test captured_command[].handle === buffer
-    @test captured_command[].cmd.exec[1:7] == [
+    @test job isa Base.CmdRedirect
+    @test job.handle === buffer
+    @test job.cmd.exec[1:7] == [
         "thoraxe",
         "--inputdir", "/data/in",
         "--outputdir", "/data/out",
@@ -174,21 +122,12 @@ end
     ]
 end
 
-@testitem "transcript_query default command" begin
-    using ThorAxe
+@testitem "transcript_query default command" setup = [CaptureCommand] begin
+    cmd = transcript_query("MAPK8"; capture...)
 
-    captured_command = Ref{Any}()
-    withenv_calls = Ref(0)
-    fake_runner(command) = (captured_command[] = command; nothing)
-    fake_withenv(f::Function) = (withenv_calls[] += 1; f())
-
-    ThorAxe.transcript_query("MAPK8";
-        runner = fake_runner,
-        withenv = fake_withenv)
-
-    @test withenv_calls[] == 1
-    @test captured_command[] isa Cmd
-    @test captured_command[].exec == [
+    @test cmd isa Cmd
+    @test isempty(cmd.env)
+    @test cmd.exec == [
         "transcript_query",
         "--species", "homo_sapiens",
         "--orthology", "1:1",
@@ -197,22 +136,15 @@ end
     ]
 end
 
-@testitem "transcript_query keyword overrides" begin
-    using ThorAxe
-
-    captured_command = Ref{Any}()
-    fake_runner(command) = (captured_command[] = command; nothing)
-    fake_withenv(f::Function) = f()
-
-    ThorAxe.transcript_query("ENSG00000107643";
+@testitem "transcript_query keyword overrides" setup = [CaptureCommand] begin
+    cmd = transcript_query("ENSG00000107643";
         species = "mus_musculus",
         orthology = "1:n",
         specieslist = ["homo_sapiens", "mus_musculus"],
         verbose = true,
-        runner = fake_runner,
-        withenv = fake_withenv)
+        capture...)
 
-    @test captured_command[].exec == [
+    @test cmd.exec == [
         "transcript_query",
         "--species", "mus_musculus",
         "--orthology", "1:n",
@@ -222,35 +154,17 @@ end
     ]
 end
 
-@testitem "transcript_query can omit specieslist" begin
-    using ThorAxe
+@testitem "transcript_query can omit specieslist" setup = [CaptureCommand] begin
+    cmd = transcript_query("MAPK8"; specieslist = nothing, capture...)
 
-    captured_command = Ref{Any}()
-    fake_runner(command) = (captured_command[] = command; nothing)
-    fake_withenv(f::Function) = f()
-
-    ThorAxe.transcript_query("MAPK8";
-        specieslist = nothing,
-        runner = fake_runner,
-        withenv = fake_withenv)
-
-    @test !("--specieslist" in captured_command[].exec)
+    @test !("--specieslist" in cmd.exec)
 end
 
-@testitem "add_transcripts command" begin
-    using ThorAxe
+@testitem "add_transcripts command" setup = [CaptureCommand] begin
+    cmd = add_transcripts("custom.csv", "MAPK8/Ensembl"; verbose = true, capture...)
 
-    captured_command = Ref{Any}()
-    fake_runner(command) = (captured_command[] = command; nothing)
-    fake_withenv(f::Function) = f()
-
-    ThorAxe.add_transcripts("custom.csv", "MAPK8/Ensembl";
-        verbose = true,
-        runner = fake_runner,
-        withenv = fake_withenv)
-
-    @test captured_command[] isa Cmd
-    @test captured_command[].exec == [
+    @test cmd isa Cmd
+    @test cmd.exec == [
         "add_transcripts",
         "--verbose",
         "custom.csv",
@@ -258,22 +172,15 @@ end
     ]
 end
 
-@testitem "add_transcripts forwards pipeline redirection" begin
-    using ThorAxe
-
-    captured_command = Ref{Any}()
+@testitem "add_transcripts forwards pipeline redirection" setup = [CaptureCommand] begin
     buffer = IOBuffer()
-    fake_runner(command) = (captured_command[] = command; nothing)
-    fake_withenv(f::Function) = f()
-
-    ThorAxe.add_transcripts("custom.csv", "MAPK8/Ensembl";
+    job = add_transcripts("custom.csv", "MAPK8/Ensembl";
         stdout = buffer,
-        runner = fake_runner,
-        withenv = fake_withenv)
+        capture...)
 
-    @test captured_command[] isa Base.CmdRedirect
-    @test captured_command[].handle === buffer
-    @test captured_command[].cmd.exec == [
+    @test job isa Base.CmdRedirect
+    @test job.handle === buffer
+    @test job.cmd.exec == [
         "add_transcripts",
         "custom.csv",
         "MAPK8/Ensembl"

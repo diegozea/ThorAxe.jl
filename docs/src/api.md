@@ -7,6 +7,7 @@ CurrentModule = ThorAxe
 ## Public API
 
 ```@docs
+ThorAxe.command_env
 ThorAxe.transcript_query
 ThorAxe.add_transcripts
 ThorAxe.thoraxe
